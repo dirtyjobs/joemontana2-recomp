@@ -19,7 +19,7 @@ Not affiliated with the rights holders. No game files are included.
 
 ## Play
 
-Download the AppImage from [Releases](../../releases):
+Download the AppImage from [Releases](https://github.com/dirtyjobs/joemontana2-recomp/releases):
 
 ```sh
 chmod +x JMSTF2Recomp-linux-x86_64-v0.1.0.AppImage
