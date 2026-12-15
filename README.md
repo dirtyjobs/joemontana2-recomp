@@ -104,7 +104,7 @@ cmake -S segagenesisrecomp/recompiler -B build/recompiler -G Ninja -DCMAKE_BUILD
 cmake --build build/recompiler --parallel
 
 # 3. generate the title's native C from your own dump (inspect it)
-segagenesisrecomp/build/recompiler/GenesisRecomp game/jm2.bin \
+build/recompiler/GenesisRecomp game/jm2.bin \
   --game game/game.toml --output-dir generated
 
 # 4. build the runner (needs SDL2 development files; the generated C is
