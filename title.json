@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "project": "JoeMontanaSportsTalkFootball2Recomp",
+  "version": "0.1.0",
+  "programs": [
+    {
+      "target": "JMSTF2Recomp",
+      "name": "Joe Montana II Sports Talk Football",
+      "prefix": "jm2",
+      "game": "game",
+      "rom": "jm2.bin",
+      "cover": "boxart.tga",
+      "debug_port": 4394,
+      "sources": [
+        "game/jm2_spec.c",
+        "game/jm2_runtime.c"
+      ]
+    }
+  ]
+}

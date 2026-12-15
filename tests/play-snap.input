@@ -1,0 +1,19 @@
+# Snap the ball and play a down — normal controller input only.
+# Builds on tests/start-game.input: after FLIP WEAK is called, the formation
+# appears with the play clock counting down; pressing A snaps the ball.
+# The play runs (clock 04:52 -> 04:44) and the game returns to the play-call
+# screen at 2nd and 12, ball on 17.
+# Holding RIGHT during the play changes the outcome to 2nd and 11, ball on 19
+# (add "HOLD RIGHT" after the second "PRESS A 4" to verify that).
+WAIT 700
+PRESS START 8
+WAIT 400
+PRESS START 8
+WAIT 300
+PRESS B 4
+WAIT 2400
+PRESS A 4
+WAIT 500
+PRESS A 4
+WAIT 600
+EXIT

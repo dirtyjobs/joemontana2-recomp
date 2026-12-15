@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.24)
+if(NOT GENESIS_RECOMP_ROOT)
+    set(GENESIS_RECOMP_ROOT "${CMAKE_CURRENT_LIST_DIR}/segagenesisrecomp")
+endif()
+include("${GENESIS_RECOMP_ROOT}/cmake/GenesisTitle.cmake")
+genesisrecomp_add_title(MANIFEST "${CMAKE_CURRENT_LIST_DIR}/title.json")

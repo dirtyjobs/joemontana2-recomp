@@ -1,0 +1,147 @@
+# game.toml — Joe Montana II Sports Talk Football (Sega, 1991). USA NTSC, 1 MB ROM.
+# 68000, flat $000000-$0FFFFF, identity-mapped (1 MB cart, no bank switching, no SRAM).
+#
+# ROM identity (USA, verified dump):
+#   SHA-1   3925623FAFB79A7E8467E9B6FE70361C147CBFD3
+#   SHA-256 B3BF7888A336D182AD8B6EAD5127E05103DAC468D20A3E6F06EE0C1AAEB09EED
+#   CRC32   F2363A4A
+#   header  "JOE MONTANA II SPORTS TALK FOOTBALL", serial GM MK-1209 -00,
+#           copyright (C)SEGA 1991.SEP, region "U" (NTSC), checksum $B880 (matches).
+# Vectors (from $000000):
+#   SSP   $00FFFFF8
+#   Entry $00000200
+#   Bus/Addr/Ill/Div error stubs $00000080-$0000009A
+#   H-int $0001ACB2
+#   V-int $0001AC72
+#
+# Discovery is the recompiler's own heuristic (vector scan + BSR/JSR/RTS walk),
+# seeded by the entry point, both interrupt handlers, and the error stubs.
+# This title has no community disassembly in tree, so every seed below comes
+# from the cartridge's own vector table, not from guesswork.
+#
+# Bring-up status: title, menus and gameplay run fully native (68K 100% on the
+# play-long route, 0 dispatch misses). Discovery + validated floor roots yield
+# 933 functions after boundary splitting; see README for the validation routes.
+
+[game]
+output_prefix = "jm2"
+# Pure-heuristic discovery, plus one validated floor-coverage file.
+# jm2_floor_sweep.discovery.toml holds 174 late_extra function roots: 166 folded from
+# floor_coverage.toml plus 8 interior state-entry / shared-tail splits (see file): each was executed by the tier-3 interpreter floor as a
+# call/jump target, decodes cleanly up to its first control transfer, and every
+# instruction on that run appears in the executed-PC oracle.
+# Enable the auto-walk of pcrel16 jump tables (off by default for the Sonic
+# games, which seed tables from a disassembly). Validator-gated.
+jump_table_autodiscovery = true
+discovery_files = ["jm2_floor_sweep.discovery.toml"]
+# Code-address oracle: every instruction start the generator decoded, minus the
+# 8 words of the false func_05FFFF block. Gates seeds/boundary-split; removes the
+# bogus vector-40 seed (0x2705FFFF & 0xFFFFFF = odd $05FFFF, really code bytes at $80).
+code_addrs_file = "code_addrs.txt"
+# Switched-stack RTS sites (sound coroutine). func_003F54 (VBlank sound task)
+# saves A7 to $8054, loads A7 from $8378 and RTS's back into the suspended
+# func_004172 dispatcher; the dispatcher's own unlk/rts returns to $405E inside
+# func_003F54. Hardware pops those PCs off the coroutine stack, so each listed
+# RTS must become a guest-stack pop + dynamic tail dispatch (a plain C return
+# unwinds to the VBlank handler and the script stalls after one command).
+# The resume targets are seeded below as function entries:
+#   $417A/$419C split func_004172 into prologue / loop body / continuation
+#   (the loop branches back to $417A, so both boundaries are needed);
+#   $405E splits func_003F54 at the dispatcher return.
+guest_stack_rts = [0x00401C, 0x0041BC]
+# Flat guest-stack dispatch region (coroutine script VM). Inside
+# [0x003F54, 0x004DBC) every JSR/BSR and RTS gets a `g_guest_stack_mode` branch:
+# while the mode is on (set at the resume RTS $401C, cleared at the epilogue
+# $4088 that restores the IRQ stack), calls push their return address and
+# tail-dispatch, returns pop the guest stack and tail-dispatch, so the VM
+# follows its 68k frames across a Z80 publish instead of the dead C chain.
+# Calls from the region to leaf helpers outside it stay ordinary C calls.
+guest_stack_region = [0x003F54, 0x004DBC]
+guest_stack_on = [0x00401C]
+guest_stack_clear = [0x004088]
+
+# ---------------------------------------------------------------------------
+# Per-game RAM layout, read from the V-int handler $01AC72 and its callees.
+#
+# V-int: jsr $8824 (sound driver + FM timer service); then unless
+#   ($87A2 != 0) or ($8566 == 0) -> jsr $1F050 (the per-frame game tick);
+#   otherwise the tick is deferred: $87A0 = $FFFF is set and the VDP bulk-write
+#   routines ($1AB60, $1AF9C) replay $1F050 when the write finishes. $8566 is
+#   the VDP data-write lock byte during those uploads, $87A2 the special-screen
+#   "always tick" word ($02CA56 sets, $02CADA clears). Finally $87CA is toggled
+#   with eori.w #$FFFF so the sound-script task $3F54 runs on every 2nd VBlank.
+# Tick $1F050: `addq.l #1,$859C.w` -> $859C is this game's 32-bit VBlank/frame
+#   counter (cleared at $01DCE2 on game init; read by the frame waits $1550 and
+#   $1566, and at $06EC28). Measured +60 over 60 frames on the title screen.
+#   That is the framework's vint_runcount.
+# Fields left 0 because the cartridge has no equivalent:
+#   vint_routine  - V-int never dispatches on a routine byte; $87CA is a
+#                   2-frame sound-task toggle (word) whose low byte is always
+#                   0, and leaving this 0 keeps the STOP shim's yield path
+#                   (glue_yield_for_vblank's routine!=0 check) intact.
+#   game_mode     - flow is driven by state-handler pointers, not a mode byte;
+#                   $8583 is controller-port detection, not a mode.
+#   plc_pending   - no SMPS PLC system (custom Z80 driver, V-int task $3F54).
+#   player_object - no Sonic-style player object slot base.
+# The stack fields use this title's real reset SSP $00FFFFF8.
+# ---------------------------------------------------------------------------
+[ram_layout]
+game_mode      = 0x000000     # none: state-handler pointers, no mode byte
+vint_runcount  = 0x00859C     # long frame counter, +1 per tick in $1F050
+vint_routine   = 0x000000     # none: V-int does not dispatch on a routine byte
+plc_pending    = 0x000000     # no SMPS PLC system
+initial_ssp    = 0x00FFFFF8   # reset SSP from vector 0 (LOAD-BEARING)
+vbla_stack     = 0x00FFFFF8   # V-int handler stack base (LOAD-BEARING)
+intr_stack     = 0x00FFFFF8   # IRQ handler stack base (LOAD-BEARING)
+player_object  = 0x000000     # none: no Sonic-style player object slot
+level_modes    = []
+
+# Heuristic discovery is seeded from the vector table automatically; the entry
+# point and both installed handlers are listed explicitly so a regeneration
+# cannot lose them. A dispatch_misses.toml entry after a run is a coverage gap
+# to root-cause in discovery, cross-checked against the ROM — not blind seeding.
+[functions]
+extra = [
+  # Reset entry, shared error/IRQ stub, and both installed handlers.
+  0x000200, 0x000080, 0x0001AC72, 0x0001ACB2,
+  # Sound-coroutine resume entries: the resume RTS $401C returns to the
+  # dispatcher loop at $419C (which branches back to $417A); the dispatcher's
+  # RTS at $41BC returns to $405E inside the VBlank sound task.
+  0x00405E, 0x00417A, 0x00419C,
+  # Script-handler entries dispatched by the computed `jsr (a0,d2.w)` at $41B4
+  # (target = $3F7E + script word). Each one was validated against the cartridge
+  # or observed dispatched at run time; seeding splits the shared handler bodies
+  # where the script stream enters them.
+  0x004288, 0x004298, 0x0042E0, 0x00430A, 0x004310, 0x004338,
+  0x00434E, 0x004360, 0x004372, 0x004388, 0x0043A0, 0x0043F2,
+  0x0043FC, 0x004406, 0x004434, 0x00445E, 0x004486, 0x0044FC,
+  0x004508, 0x004514, 0x004600, 0x004610, 0x00461A, 0x004636,
+  0x004664, 0x00466E, 0x004678, 0x0046A2, 0x0046CE, 0x00470E,
+  0x004758, 0x004768, 0x004792, 0x0047A6, 0x0047C0, 0x004888,
+  0x0048F2, 0x004920, 0x004964, 0x004A62, 0x004A6C, 0x004B00,
+  0x004B32, 0x004B6C, 0x004C28, 0x004C6C, 0x004CC0,
+  # Call return addresses (every bsr/jsr continuation in the script-VM region
+  # $3F54..$4DBC, popped by the flat guest-stack RTS) plus static call targets
+  # and split entries inside that region.
+  0x003F54, 0x003F68, 0x004088, 0x004090, 0x004106, 0x004140,
+  0x004142, 0x004172, 0x0041B8, 0x0041BA, 0x0041BC, 0x0041BE,
+  0x00425A, 0x004272, 0x00428A, 0x00428E, 0x0042A6, 0x0042BC,
+  0x0042CE, 0x0042D4, 0x0042E6, 0x0042F2, 0x0042F6, 0x004308,
+  0x00430E, 0x004314, 0x00433C, 0x004342, 0x004352, 0x004364,
+  0x004376, 0x00437C, 0x004390, 0x004396, 0x00439A, 0x0043A8,
+  0x0043B2, 0x0043C4, 0x0043D4, 0x0043EA, 0x0043F0, 0x0043FA,
+  0x004404, 0x004416, 0x004420, 0x004426, 0x004432, 0x004448,
+  0x00445C, 0x004490, 0x00449E, 0x004506, 0x004512, 0x004518,
+  0x00451A, 0x004560, 0x004576, 0x0045AA, 0x0045DA, 0x0045E2,
+  0x0045E6, 0x0045FA, 0x0045FE, 0x004622, 0x004628, 0x004634,
+  0x00463E, 0x004644, 0x004652, 0x004668, 0x004672, 0x00467C,
+  0x00468A, 0x0046A6, 0x0046D2, 0x0046E0, 0x004712, 0x00475C,
+  0x00476C, 0x00477A, 0x0047B0, 0x0047E4, 0x004898, 0x004924,
+  0x0049A6, 0x004A36, 0x004A5E, 0x004A6A, 0x004AA8, 0x004BB2,
+  0x004BF4, 0x004C26, 0x004C8C, 0x004CCC, 0x004CDA, 0x004D1A,
+  0x004D5C,
+  # Leaf helpers outside the region called by script handlers: ordinary C calls
+  # even in flat mode (they never yield or publish).
+  0x003ED0, 0x014E02, 0x014E1C, 0x01D672,
+]
+blacklist = []

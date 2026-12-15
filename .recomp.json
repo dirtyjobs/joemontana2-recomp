@@ -1,0 +1,14 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Joe Montana II Sports Talk Football",
+  "system": "Genesis",
+  "type": "recomp",
+  "toolchain": "segagenesisrecomp",
+  "status": "exploring",
+  "project": "JoeMontanaSportsTalkFootball2Recomp",
+  "original": {
+    "region": "U",
+    "serial": "GM MK-1209 -00",
+    "sha1": "3925623fafb79a7e8467e9b6fe70361c147cbfd3"
+  }
+}

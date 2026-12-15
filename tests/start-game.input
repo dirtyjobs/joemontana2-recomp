@@ -1,0 +1,17 @@
+# Start an exhibition game from the title screen and snap the ball.
+# Normal controller input only (no memory writes).
+#   frame ~700  START        title -> GAME SELECT
+#   frame ~1110 START        GAME SELECT -> kickoff/coin-toss screen
+#   frame ~1420 B            choose KICKOFF (buffalo kicks off)
+#   frame ~3820 A            on the play-call screen pick A (FLIP WEAK)
+#   600 frames later: ball is live (clock 04:52, 1st and 10, ball on ~20)
+WAIT 700
+PRESS START 8
+WAIT 400
+PRESS START 8
+WAIT 300
+PRESS B 4
+WAIT 2400
+PRESS A 4
+WAIT 600
+EXIT

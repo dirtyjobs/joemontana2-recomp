@@ -1,0 +1,15 @@
+# ROMs and derived data are never committed. The dump stays on the owner's disk.
+/game/*.bin
+/game/*.gen
+/game/*.md
+/game/*.smd
+*.zip
+rom/
+# Generated C, build trees, local toolchain prefixes.
+generated/
+build/
+work/
+local/
+# Local editor/OS noise.
+*.swp
+.DS_Store

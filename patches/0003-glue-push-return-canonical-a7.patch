@@ -1,0 +1,18 @@
+diff --git a/runner/glue.c b/runner/glue.c
+index cc9dff1..45169d5 100644
+--- a/runner/glue.c
++++ b/runner/glue.c
+@@ -81,6 +81,13 @@ int genesis_game_instruction_hook(uint32_t pc)
+ 
+ void recomp_push_return(uint32_t ret_addr)
+ {
++    /* The 68000 bus uses the low 24 address bits, so a stack pointer in the
++     * 0xFFxxxx RAM-mirror region can legally carry a sign-extended high byte
++     * (e.g. 0xFFFF8378 for the sound-coroutine stack at $FF8378). Canonicalize
++     * before the top-of-stack guard, which would otherwise read it as a runaway
++     * stack above initial_ssp and reset A7 to the main SSP mid-coroutine. */
++    if (g_cpu.A[7] > 0xFFFFFFu)
++        g_cpu.A[7] &= 0xFFFFFFu;
+     if (g_game_layout.initial_ssp && g_cpu.A[7] > g_game_layout.initial_ssp)
+         g_cpu.A[7] = g_game_layout.initial_ssp;
+ 

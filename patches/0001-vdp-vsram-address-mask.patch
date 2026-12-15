@@ -1,0 +1,34 @@
+diff --git a/runner/video/genesis_vdp.c b/runner/video/genesis_vdp.c
+index fce7f9b..3f8e617 100644
+--- a/runner/video/genesis_vdp.c
++++ b/runner/video/genesis_vdp.c
+@@ -201,7 +201,10 @@ static void cram_write(GVDP *v, uint16_t addr, uint16_t value)
+ 
+ static void vsram_write(GVDP *v, uint16_t addr, uint16_t value)
+ {
+-    unsigned idx = (addr >> 1);
++    /* VSRAM decode uses only A6..A1 (64 words); higher address bits are
++     * ignored, not rejected.  This cartridge writes VSRAM through $6000,
++     * which hardware lands on word 0 (scroll A) and word 1 (scroll B). */
++    unsigned idx = (addr >> 1) & 0x3F;
+     if (idx < GVDP_VSRAM_ENTRIES) v->vsram[idx] = value & 0x03FF;
+ }
+ 
+@@ -400,7 +403,7 @@ uint16_t gvdp_read_data(GVDP *v)
+             out = v->cram[(v->address >> 1) & (GVDP_CRAM_ENTRIES - 1)];
+             break;
+         case CODE_VSRAM_READ: {
+-            unsigned idx = (v->address >> 1);
++            unsigned idx = (v->address >> 1) & 0x3F;
+             out = (idx < GVDP_VSRAM_ENTRIES) ? v->vsram[idx] : 0;
+             break;
+         }
+@@ -419,7 +422,7 @@ uint16_t gvdp_peek_data(const GVDP *v)
+         case CODE_CRAM_READ:
+             return v->cram[(v->address >> 1) & (GVDP_CRAM_ENTRIES - 1)];
+         case CODE_VSRAM_READ: {
+-            unsigned idx = (v->address >> 1);
++            unsigned idx = (v->address >> 1) & 0x3F;
+             return (idx < GVDP_VSRAM_ENTRIES) ? v->vsram[idx] : 0;
+         }
+         case CODE_VRAM_READ:

@@ -1,0 +1,13 @@
+# Title -> exhibition game -> snap -> let the play run so the announcer speaks.
+WAIT 700
+PRESS START 8
+WAIT 400
+PRESS START 8
+WAIT 300
+PRESS B 4
+WAIT 2400
+PRESS A 4
+WAIT 240
+PRESS A 4
+WAIT 600
+EXIT

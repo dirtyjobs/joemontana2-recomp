@@ -1,0 +1,99 @@
+diff --git a/recompiler/src/game_config.c b/recompiler/src/game_config.c
+index 4e2624a..8e843de 100644
+--- a/recompiler/src/game_config.c
++++ b/recompiler/src/game_config.c
+@@ -96,6 +96,14 @@ static void append_blacklist(GameConfig *cfg, uint32_t addr) {
+     cfg->blacklist[cfg->blacklist_count++] = addr;
+ }
+ 
++static void append_guest_stack_rts(GameConfig *cfg, uint32_t addr) {
++    cfg->guest_stack_rts = grow_to_fit(cfg->guest_stack_rts,
++                                       &cfg->guest_stack_rts_cap,
++                                       cfg->guest_stack_rts_count,
++                                       sizeof(uint32_t));
++    cfg->guest_stack_rts[cfg->guest_stack_rts_count++] = addr;
++}
++
+ static void append_protected_range(GameConfig *cfg, uint32_t lo, uint32_t hi) {
+     cfg->protected_ranges = grow_to_fit(cfg->protected_ranges,
+                                         &cfg->protected_range_cap,
+@@ -342,6 +350,7 @@ void game_config_free(GameConfig *cfg) {
+     free(cfg->function_pointer_helpers);
+     free(cfg->extra_seeds);
+     free(cfg->blacklist);
++    free(cfg->guest_stack_rts);
+     free(cfg->protected_ranges);
+     free(cfg->code_addrs);
+     free(cfg->runtime_exec);
+@@ -664,6 +673,24 @@ bool game_config_load(GameConfig *cfg, const char *path) {
+                    cfg->trap_inline_count ? "[[trap_inline]]" : "[game] trap_return_detect");
+     }
+ 
++    /* [game] guest_stack_rts = [0x.., ...] — RTS sites that return through a
++     * switched guest stack (coroutine). Sorted for binary search at codegen. */
++    if (game) {
++        toml_array_t *gsr = toml_array_in(game, "guest_stack_rts");
++        if (gsr) {
++            int n = toml_array_nelem(gsr);
++            for (int i = 0; i < n; i++) {
++                toml_datum_t d = toml_int_at(gsr, i);
++                if (d.ok) append_guest_stack_rts(cfg, (uint32_t)d.u.i);
++            }
++            if (cfg->guest_stack_rts_count > 0)
++                qsort(cfg->guest_stack_rts, (size_t)cfg->guest_stack_rts_count,
++                      sizeof(uint32_t), cmp_u32);
++            printf("[GameConfig] guest_stack_rts: %d switched-stack RTS site(s)\n",
++                   cfg->guest_stack_rts_count);
++        }
++    }
++
+     /* Inline [functions] / [[jump_table]] / [[protected_range]] from
+      * the root document — same merge function as the discovery files. */
+     bool ok = merge_toml(cfg, root, path);
+@@ -682,6 +709,12 @@ bool game_config_is_blacklisted(const GameConfig *cfg, uint32_t addr) {
+     return false;
+ }
+ 
++bool game_config_is_guest_stack_rts(const GameConfig *cfg, uint32_t addr) {
++    if (!cfg || cfg->guest_stack_rts_count == 0) return false;
++    return bsearch(&addr, cfg->guest_stack_rts, (size_t)cfg->guest_stack_rts_count,
++                   sizeof(uint32_t), cmp_u32) != NULL;
++}
++
+ bool game_config_is_known_code(const GameConfig *cfg, uint32_t addr) {
+     /* No oracle loaded → gating disabled, everything is "code" (prior behavior). */
+     if (!cfg || cfg->code_addr_count == 0) return true;
+diff --git a/recompiler/src/game_config.h b/recompiler/src/game_config.h
+index 5a3e885..aa817c3 100644
+--- a/recompiler/src/game_config.h
++++ b/recompiler/src/game_config.h
+@@ -304,6 +304,18 @@ typedef struct {
+      * trap_return_detect = true, or implied by any [[trap_inline]] entry.
+      * Default false: TRAP sites are generated as before. */
+     bool           trap_return_detect;
++    /* [game] guest_stack_rts = [0x.., ...]: addresses of RTS instructions that
++     * return through a SWITCHED guest stack (a coroutine: a VBlank/IRQ task
++     * saves A7 to RAM, loads A7 from a saved slot and RTS's back into a
++     * suspended routine). Hardware pops the return PC off whatever stack A7
++     * now names; a generated `rts` that compiles to a C `return` loses the
++     * coroutine, so the generator emits a guest-stack pop + dynamic tail
++     * dispatch (recomp_tail_call) at these sites instead. The popped PC must
++     * be a function entry. Hard-coded per game: the bytes of the RTS itself
++     * look ordinary, only the runtime entry path is special. Sorted. */
++    uint32_t       *guest_stack_rts;
++    int            guest_stack_rts_count;
++    int            guest_stack_rts_cap;
+ } GameConfig;
+ 
+ /* Returns the widescreen site for `addr`, or NULL if none. */
+@@ -315,6 +327,10 @@ bool game_config_is_protected(const GameConfig *cfg, uint32_t addr);
+ /* Returns true if addr is in the blacklist */
+ bool game_config_is_blacklisted(const GameConfig *cfg, uint32_t addr);
+ 
++/* Returns true if the RTS at `addr` must return through the guest stack
++ * (switched-stack coroutine site from [game] guest_stack_rts). */
++bool game_config_is_guest_stack_rts(const GameConfig *cfg, uint32_t addr);
++
+ /* Returns true if addr is a known instruction-start per the disasm code-addr
+  * oracle. If no code_addrs_file was loaded (code_addr_count == 0) this returns
+  * true for every address (gating disabled — prior behavior). */

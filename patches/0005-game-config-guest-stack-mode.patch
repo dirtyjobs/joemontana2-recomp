@@ -1,0 +1,165 @@
+--- a/recompiler/src/game_config.h
++++ b/recompiler/src/game_config.h
+@@ -316,6 +316,27 @@
+     uint32_t       *guest_stack_rts;
+     int            guest_stack_rts_count;
+     int            guest_stack_rts_cap;
++    /* [game] guest_stack_region = [lo, hi]: flat guest-stack dispatch region,
++     * half-open [lo, hi). Inside it, every JSR/BSR and RTS emitted with a
++     * runtime `g_guest_stack_mode` branch: while the mode is on, calls push
++     * their return address and tail-dispatch (no C frame) and returns pop the
++     * guest stack and tail-dispatch, so control flow follows the 68k stack
++     * across a coroutine pocket (publish) instead of the C call chain. Off =>
++     * generated code is unchanged. guest_stack_region_set = 0 means disabled. */
++    uint32_t       guest_stack_region[2];
++    int            guest_stack_region_set;
++    /* [game] guest_stack_clear = [0x.., ...]: addresses that turn the flat
++     * guest-stack mode off (the coroutine epilogue that restores the IRQ
++     * stack before returning to the VBlank handler). Sorted. */
++    uint32_t       *guest_stack_clear;
++    int            guest_stack_clear_count;
++    int            guest_stack_clear_cap;
++    /* [game] guest_stack_on = [0x.., ...]: addresses that turn the flat
++     * guest-stack mode on (the RTS that resumes the suspended coroutine on its
++     * saved stack). Sorted. */
++    uint32_t       *guest_stack_on;
++    int            guest_stack_on_count;
++    int            guest_stack_on_cap;
+ } GameConfig;
+ 
+ /* Returns the widescreen site for `addr`, or NULL if none. */
+@@ -331,6 +352,18 @@
+  * (switched-stack coroutine site from [game] guest_stack_rts). */
+ bool game_config_is_guest_stack_rts(const GameConfig *cfg, uint32_t addr);
+ 
++/* True if `addr` lies in the flat guest-stack dispatch region
++ * ([game] guest_stack_region = [lo, hi)). */
++bool game_config_in_guest_stack_region(const GameConfig *cfg, uint32_t addr);
++
++/* True if `addr` must clear the flat guest-stack dispatch mode
++ * ([game] guest_stack_clear = [...]). */
++bool game_config_is_guest_stack_clear(const GameConfig *cfg, uint32_t addr);
++
++/* True if `addr` must enter the flat guest-stack dispatch mode
++ * ([game] guest_stack_on = [...]). */
++bool game_config_is_guest_stack_on(const GameConfig *cfg, uint32_t addr);
++
+ /* Returns true if addr is a known instruction-start per the disasm code-addr
+  * oracle. If no code_addrs_file was loaded (code_addr_count == 0) this returns
+  * true for every address (gating disabled — prior behavior). */
+--- a/recompiler/src/game_config.c
++++ b/recompiler/src/game_config.c
+@@ -104,6 +104,22 @@
+     cfg->guest_stack_rts[cfg->guest_stack_rts_count++] = addr;
+ }
+ 
++static void append_guest_stack_clear(GameConfig *cfg, uint32_t addr) {
++    cfg->guest_stack_clear = grow_to_fit(cfg->guest_stack_clear,
++                                         &cfg->guest_stack_clear_cap,
++                                         cfg->guest_stack_clear_count,
++                                         sizeof(uint32_t));
++    cfg->guest_stack_clear[cfg->guest_stack_clear_count++] = addr;
++}
++
++static void append_guest_stack_on(GameConfig *cfg, uint32_t addr) {
++    cfg->guest_stack_on = grow_to_fit(cfg->guest_stack_on,
++                                      &cfg->guest_stack_on_cap,
++                                      cfg->guest_stack_on_count,
++                                      sizeof(uint32_t));
++    cfg->guest_stack_on[cfg->guest_stack_on_count++] = addr;
++}
++
+ static void append_protected_range(GameConfig *cfg, uint32_t lo, uint32_t hi) {
+     cfg->protected_ranges = grow_to_fit(cfg->protected_ranges,
+                                         &cfg->protected_range_cap,
+@@ -351,6 +367,8 @@
+     free(cfg->extra_seeds);
+     free(cfg->blacklist);
+     free(cfg->guest_stack_rts);
++    free(cfg->guest_stack_clear);
++    free(cfg->guest_stack_on);
+     free(cfg->protected_ranges);
+     free(cfg->code_addrs);
+     free(cfg->runtime_exec);
+@@ -691,6 +709,57 @@
+         }
+     }
+ 
++    /* [game] guest_stack_region = [lo, hi] and guest_stack_clear = [0x.., ...]
++     * — flat guest-stack dispatch region for a coroutine pocket. */
++    if (game) {
++        toml_array_t *gsreg = toml_array_in(game, "guest_stack_region");
++        if (gsreg) {
++            int n = toml_array_nelem(gsreg);
++            if (n != 2) {
++                fprintf(stderr, "[GameConfig] [game] guest_stack_region must be [lo, hi]\n");
++                toml_free(root);
++                return false;
++            }
++            toml_datum_t d0 = toml_int_at(gsreg, 0), d1 = toml_int_at(gsreg, 1);
++            if (!d0.ok || !d1.ok || d0.u.i < 0 || d1.u.i <= d0.u.i) {
++                fprintf(stderr, "[GameConfig] [game] guest_stack_region: invalid bounds\n");
++                toml_free(root);
++                return false;
++            }
++            cfg->guest_stack_region[0] = (uint32_t)d0.u.i;
++            cfg->guest_stack_region[1] = (uint32_t)d1.u.i;
++            cfg->guest_stack_region_set = 1;
++            printf("[GameConfig] guest_stack_region: [0x%06X, 0x%06X)\n",
++                   cfg->guest_stack_region[0], cfg->guest_stack_region[1]);
++        }
++        toml_array_t *gsc = toml_array_in(game, "guest_stack_clear");
++        if (gsc) {
++            int n = toml_array_nelem(gsc);
++            for (int i = 0; i < n; i++) {
++                toml_datum_t d = toml_int_at(gsc, i);
++                if (d.ok) append_guest_stack_clear(cfg, (uint32_t)d.u.i);
++            }
++            if (cfg->guest_stack_clear_count > 0)
++                qsort(cfg->guest_stack_clear, (size_t)cfg->guest_stack_clear_count,
++                      sizeof(uint32_t), cmp_u32);
++            printf("[GameConfig] guest_stack_clear: %d site(s)\n",
++                   cfg->guest_stack_clear_count);
++        }
++        toml_array_t *gson = toml_array_in(game, "guest_stack_on");
++        if (gson) {
++            int n = toml_array_nelem(gson);
++            for (int i = 0; i < n; i++) {
++                toml_datum_t d = toml_int_at(gson, i);
++                if (d.ok) append_guest_stack_on(cfg, (uint32_t)d.u.i);
++            }
++            if (cfg->guest_stack_on_count > 0)
++                qsort(cfg->guest_stack_on, (size_t)cfg->guest_stack_on_count,
++                      sizeof(uint32_t), cmp_u32);
++            printf("[GameConfig] guest_stack_on: %d site(s)\n",
++                   cfg->guest_stack_on_count);
++        }
++    }
++
+     /* Inline [functions] / [[jump_table]] / [[protected_range]] from
+      * the root document — same merge function as the discovery files. */
+     bool ok = merge_toml(cfg, root, path);
+@@ -715,6 +784,23 @@
+                    sizeof(uint32_t), cmp_u32) != NULL;
+ }
+ 
++bool game_config_in_guest_stack_region(const GameConfig *cfg, uint32_t addr) {
++    if (!cfg || !cfg->guest_stack_region_set) return false;
++    return addr >= cfg->guest_stack_region[0] && addr < cfg->guest_stack_region[1];
++}
++
++bool game_config_is_guest_stack_clear(const GameConfig *cfg, uint32_t addr) {
++    if (!cfg || cfg->guest_stack_clear_count == 0) return false;
++    return bsearch(&addr, cfg->guest_stack_clear, (size_t)cfg->guest_stack_clear_count,
++                   sizeof(uint32_t), cmp_u32) != NULL;
++}
++
++bool game_config_is_guest_stack_on(const GameConfig *cfg, uint32_t addr) {
++    if (!cfg || cfg->guest_stack_on_count == 0) return false;
++    return bsearch(&addr, cfg->guest_stack_on, (size_t)cfg->guest_stack_on_count,
++                   sizeof(uint32_t), cmp_u32) != NULL;
++}
++
+ bool game_config_is_known_code(const GameConfig *cfg, uint32_t addr) {
+     /* No oracle loaded → gating disabled, everything is "code" (prior behavior). */
+     if (!cfg || cfg->code_addr_count == 0) return true;

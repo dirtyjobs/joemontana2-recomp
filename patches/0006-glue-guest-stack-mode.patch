@@ -1,0 +1,56 @@
+--- a/runner/glue.c
++++ b/runner/glue.c
+@@ -201,6 +201,12 @@
+ static int s_rte_dummy = 0;
+ int *g_rte_pending_ptr = &s_rte_real;
+ 
++/* Flat guest-stack dispatch mode ([game] guest_stack_region, see
++ * genesis_runtime.h). Generated region code sets it on the coroutine resume
++ * RTS and clears it at the coroutine epilogue that returns to the VBlank
++ * handler; the runner forces it off when an interrupt handler returns. */
++int g_guest_stack_mode = 0;
++
+ /* Interrupt handlers enter the recompiler from the scheduler while the main
+  * game fiber can be suspended in the middle of a split-function chain.
+  * g_cpu/A7 and the RTE signal already have IRQ-local save/restore handling;
+@@ -1073,6 +1079,7 @@
+     g_68k_stamp_rebase = saved_rebase;
+     vdp->in_vblank = saved_vb;
+     g_rte_pending_ptr = &s_rte_real; g_rte_pending = 0;
++    g_guest_stack_mode = 0;
+     s_in_vblank_service = 0;
+     uint32_t return_pc=saved.PC;
+     uint16_t return_sr=saved.SR;
+@@ -1121,6 +1128,7 @@
+     if (level == 6) { if (g_game_spec.call_vblank) g_game_spec.call_vblank(); }
+     else            { if (g_game_spec.call_hblank) g_game_spec.call_hblank(); }
+     g_rte_pending_ptr = &s_rte_real; g_rte_pending = 0;
++    g_guest_stack_mode = 0;
+     vdp->in_vblank = saved_vb;
+     for (int i = 0; i < 256; i++) g_ram[(byteoff + i) & 0xFFFFu] = save[i];
+     g_cpu = saved;
+@@ -1224,6 +1232,7 @@
+         if (s_irq_cycle_debt && s_irq_cycle_debt_level < 4)
+             s_irq_cycle_debt_level = 4;
+         g_rte_pending_ptr = &s_rte_real; g_rte_pending = 0;
++        g_guest_stack_mode = 0;
+         g_68k_stamp_rebase = saved_rebase;
+         s_in_vblank_service = 0;
+         for (int i = 0; i < 256; i++) g_ram[(byteoff + i) & 0xFFFFu] = save[i];
+--- a/runner/include/genesis_runtime.h
++++ b/runner/include/genesis_runtime.h
+@@ -187,6 +187,14 @@
+ extern int *g_rte_pending_ptr;
+ #define g_rte_pending (*g_rte_pending_ptr)
+ 
++/* Flat guest-stack dispatch mode ([game] guest_stack_region). While nonzero,
++ * generated calls/returns inside the configured region follow the 68k stack
++ * (push return + tail-dispatch, pop PC + tail-dispatch) instead of C frames,
++ * so a coroutine suspended inside the region (VBlank sound task publishing to
++ * the Z80) resumes on its saved stack with every 68k frame intact. Set by the
++ * region's resume sites (guest_stack_rts) and cleared by guest_stack_clear. */
++extern int g_guest_stack_mode;
++
+ /* Stack-slot accounting carried between generated functions joined by a
+  * tail-dispatch edge. Generated code defines this alongside its dispatch
+  * table. Runtime re-entry (most importantly an IRQ handler executed while the

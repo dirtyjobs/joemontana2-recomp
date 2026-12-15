@@ -1,0 +1,52 @@
+diff --git a/profiles/genesis/code_generator.c b/profiles/genesis/code_generator.c
+index 43062a0..ce2e2e1 100644
+--- a/profiles/genesis/code_generator.c
++++ b/profiles/genesis/code_generator.c
+@@ -298,6 +298,9 @@ static int             s_all_func_count = 0;
+  * unmodified and the widening lives entirely in the emitted C. */
+ /* [[trap_inline]] config, set by codegen_emit (NULL = no inline skips). */
+ static const GameConfig *s_trap_cfg = NULL;
++/* [game] guest_stack_rts config, set by codegen_emit: RTS sites that return
++ * through a switched guest stack (coroutine). NULL/empty = plain C return. */
++static const GameConfig *s_guest_stack_rts_cfg = NULL;
+ /* Inline bytes after the TRAP at `ins`: true with *cont = TRAP+2+len when the
+  * site resumes past inline data (len > 0); *bad when the selector is out of
+  * range (a speculative site: emission aborts at run time). */
+@@ -2259,6 +2262,26 @@ static void emit_instr(FILE *f, const GenesisRom *rom,
+             *skip_until_label = true;
+             break;
+         }
++        if (s_guest_stack_rts_cfg
++                && game_config_is_guest_stack_rts(s_guest_stack_rts_cfg, instr->addr)) {
++            /* Switched-stack coroutine return ([game] guest_stack_rts). The
++             * function pivoted A7 to a saved coroutine stack before this RTS,
++             * so hardware pops the resume PC off THAT stack and continues in
++             * the suspended routine. A C `return` would instead unwind to the
++             * caller (typically the IRQ handler) and kill the coroutine:
++             * pop the guest PC, advance A7 like hardware, and dispatch it
++             * through the tail-call drain. The popped PC must be a function
++             * entry (seed it in [functions].extra). No g_rte_pending: this is
++             * a real return, not a C-frame unwind. */
++            emit_cycle_accounting(f, "  ", estimate_cycles(instr));
++            fprintf(f, "  { uint32_t _gs_at = g_cpu.A[7];\n");
++            fprintf(f, "    uint32_t _gs_pc = m68k_read32(_gs_at) & 0xFFFFFFu;\n");
++            fprintf(f, "    if (getenv(\"GENESIS_GS_DEBUG\")) fprintf(stderr, \"[GS-RTS $%06X] A7=%%06X pc=%%06X\\n\", (unsigned)(_gs_at & 0xFFFFFFu), (unsigned)_gs_pc);\n", instr->addr);
++            fprintf(f, "    g_cpu.A[7] += 4; /* guest_stack_rts: pop resume PC */\n");
++            fprintf(f, "    recomp_tail_call(_gs_pc); return; }\n");
++            *skip_until_label = true;
++            break;
++        }
+         if (*has_sp_adjust
+                 && (s_func_explicit_sp_skip
+                     || m68k_return_capture_has_capturing_exit(rom, func_addr))) {
+@@ -5310,6 +5333,10 @@ bool codegen_emit(const GenesisRom *rom, const FunctionList *funcs,
+     s_extra_seeds      = cfg ? cfg->extra_seeds      : NULL;
+     s_extra_seed_count = cfg ? cfg->extra_seed_count : 0;
+     s_trap_cfg      = cfg;
++    s_guest_stack_rts_cfg = cfg;
++    if (cfg && cfg->guest_stack_rts_count)
++        printf("[Codegen] guest_stack_rts: %d switched-stack RTS site(s)\n",
++               cfg->guest_stack_rts_count);
+     s_ws_sites      = cfg ? cfg->ws_sites      : NULL;
+     s_ws_site_count = cfg ? cfg->ws_site_count : 0;
+     /* A [[trap_inline]] table always implies detection (its resume check

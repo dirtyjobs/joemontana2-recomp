@@ -1,0 +1,96 @@
+--- a/profiles/genesis/code_generator.c
++++ b/profiles/genesis/code_generator.c
+@@ -2212,6 +2212,16 @@
+     if (ws_site_for_kind(addr, WS_SITE_GAME_HOOK, WS_SITE_GAME_HOOK))
+         fprintf(f, "  if (genesis_game_instruction_hook(0x%06Xu)) return; /* game-owned extension */\n", addr);
+ 
++    /* [game] guest_stack_on / guest_stack_clear: toggle flat guest-stack
++     * dispatch mode at the coroutine's resume RTS and its return-to-IRQ
++     * epilogue (see code_generator.c MN_RTS / MN_BSR / MN_JSR). */
++    if (s_guest_stack_rts_cfg
++            && game_config_is_guest_stack_on(s_guest_stack_rts_cfg, addr))
++        fprintf(f, "  g_guest_stack_mode = 1; /* guest_stack_on: resume on the guest stack */\n");
++    if (s_guest_stack_rts_cfg
++            && game_config_is_guest_stack_clear(s_guest_stack_rts_cfg, addr))
++        fprintf(f, "  g_guest_stack_mode = 0; /* guest_stack_clear: coroutine epilogue restored the IRQ stack */\n");
++
+     /* [widescreen] post-patch widening: when this instruction's address is a
+      * configured add/sub-margin site, emit a word-sized adjustment of the named
+      * data register by (g_ws_margin >> shift) BEFORE the instruction's own C.
+@@ -2263,6 +2273,20 @@
+             break;
+         }
+         if (s_guest_stack_rts_cfg
++                && game_config_in_guest_stack_region(s_guest_stack_rts_cfg, instr->addr)) {
++            /* Flat guest-stack dispatch mode ([game] guest_stack_region): the
++             * script coroutine's frames live in guest RAM, not on the C stack.
++             * While the mode is on, RTS pops the guest return PC and tail
++             * dispatches it; the plain mode-0 return handling follows below. */
++            emit_cycle_accounting(f, "  ", estimate_cycles(instr));
++            fprintf(f, "  if (g_guest_stack_mode) { /* flat guest-stack RTS */\n");
++            fprintf(f, "    uint32_t _gs_at = g_cpu.A[7];\n");
++            fprintf(f, "    uint32_t _gs_pc = m68k_read32(_gs_at) & 0xFFFFFFu;\n");
++            fprintf(f, "    if (getenv(\"GENESIS_GS_DEBUG\")) fprintf(stderr, \"[GS-FLAT-RTS $%06X] A7=%%06X pc=%%06X\\n\", (unsigned)(_gs_at & 0xFFFFFFu), (unsigned)_gs_pc);\n", instr->addr);
++            fprintf(f, "    g_cpu.A[7] += 4;\n");
++            fprintf(f, "    recomp_tail_call(_gs_pc); return; }\n");
++        }
++        if (s_guest_stack_rts_cfg
+                 && game_config_is_guest_stack_rts(s_guest_stack_rts_cfg, instr->addr)) {
+             /* Switched-stack coroutine return ([game] guest_stack_rts). The
+              * function pivoted A7 to a saved coroutine stack before this RTS,
+@@ -2581,6 +2605,39 @@
+             }
+         }
+ 
++        /* Flat guest-stack dispatch mode ([game] guest_stack_region): inside
++         * the coroutine region, while the mode is on, a call pushes its
++         * return address on the guest stack and tail-dispatches the target
++         * instead of nesting a C frame (calls to targets outside the region
++         * stay ordinary C calls). See MN_RTS. */
++        char gs_ae[256]; int gs_have_ae = 0;
++        if (s_guest_stack_rts_cfg
++                && game_config_in_guest_stack_region(s_guest_stack_rts_cfg, addr)) {
++            if (instr->has_target
++                    && game_config_in_guest_stack_region(s_guest_stack_rts_cfg, bsr_target)) {
++                emit_cycle_accounting(f, "  ", estimate_cycles(instr));
++                fprintf(f, "  if (g_guest_stack_mode) { /* flat guest-stack call */\n");
++                fprintf(f, "    recomp_push_return(0x%06Xu);\n", ret_addr);
++                emit_static_tail_target(f, rom, "    ", bsr_target);
++                fprintf(f, "    return; }\n");
++            } else if (!instr->has_target &&
++                       (mode == 2 || mode == 5 || mode == 6 ||
++                        (mode == 7 && reg <= 3))) {
++                /* Evaluate the EA expression ONCE: emit_ea_addr_ex consumes
++                 * extension words from er, so the normal C-call path below
++                 * must reuse this string instead of emitting it again. */
++                emit_ea_addr_ex(f, instr, ea, &er, gs_ae, true);
++                gs_have_ae = 1;
++                emit_cycle_accounting(f, "  ", estimate_cycles(instr));
++                fprintf(f, "  if (g_guest_stack_mode) { /* flat guest-stack dynamic call */\n");
++                fprintf(f, "    uint32_t _gs_t = (uint32_t)(%s);\n", gs_ae);
++                fprintf(f, "    if (getenv(\"GENESIS_GS_DEBUG\")) fprintf(stderr, \"[JS-DYN $%06X] f=%%llu target=%%06X d2=%%04X idx=%%04X a6=%%06X a7=%%06X\\n\", (unsigned long long)g_frame_count, (unsigned)_gs_t, (unsigned)(g_cpu.D[2]&0xFFFFu), (unsigned)(m68k_read16((g_cpu.A[6]-2u)&0xFFFFFFu)&0xFFFFu), (unsigned)(g_cpu.A[6]&0xFFFFFFu), (unsigned)(g_cpu.A[7]&0xFFFFFFu));\n", addr);
++                fprintf(f, "    recomp_push_return(0x%06Xu);\n", ret_addr);
++                fprintf(f, "    recomp_tail_call(_gs_t);\n");
++                fprintf(f, "    return; }\n");
++            }
++        }
++
+         /* Obj_WaitOffscreen idiom: the callee unconditionally pops our pushed
+          * return address off the stack (`move.l (sp)+,$34(a0)`) and repurposes
+          * it as an object code pointer, so its eventual rts returns to OUR
+@@ -2636,7 +2693,14 @@
+         } else if (mode == 2 || mode == 5 || mode == 6 ||
+                    (mode == 7 && reg <= 3)) {
+             char ae[256];
+-            emit_ea_addr_ex(f, instr, ea, &er, ae, true);
++            if (gs_have_ae) {
++                snprintf(ae, sizeof ae, "%s", gs_ae);
++            } else {
++                emit_ea_addr_ex(f, instr, ea, &er, ae, true);
++            }
++            if (s_guest_stack_rts_cfg
++                    && game_config_in_guest_stack_region(s_guest_stack_rts_cfg, addr))
++                fprintf(f, "  if (getenv(\"GENESIS_GS_DEBUG\")) fprintf(stderr, \"[JS-DYN $%06X] f=%%llu target=%%06X d2=%%04X idx=%%04X a6=%%06X a7=%%06X\\n\", (unsigned long long)g_frame_count, (unsigned)(uint32_t)(%s), (unsigned)(g_cpu.D[2]&0xFFFFu), (unsigned)(m68k_read16((g_cpu.A[6]-2u)&0xFFFFFFu)&0xFFFFu), (unsigned)(g_cpu.A[6]&0xFFFFFFu), (unsigned)(g_cpu.A[7]&0xFFFFFFu));\n", addr, ae);
+             fprintf(f, "  { int _saved_split_sp_popped = g_split_sp_popped; g_split_sp_popped = 0;\n");
+             fprintf(f, "    recomp_call_addr(%s);\n", ae);
+             fprintf(f, "    g_split_sp_popped = _saved_split_sp_popped;\n");

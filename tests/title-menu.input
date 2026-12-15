@@ -1,0 +1,17 @@
+# Title menu smoke test — normal controller input only (no memory writes).
+# Title screen at ~frame 600; START opens GAME SELECT.
+# Verify: GAME SELECT appears, DOWN/RIGHT move the yellow cursor,
+#         A toggles the highlighted option (Speech -> Off, shown greyed).
+WAIT 700
+PRESS START 8
+WAIT 400
+WAIT 60
+PRESS DOWN 4
+WAIT 60
+PRESS DOWN 4
+WAIT 60
+PRESS RIGHT 4
+WAIT 60
+PRESS A 4
+WAIT 90
+EXIT
