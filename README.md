@@ -93,10 +93,10 @@ cd JMSTF2Recomp
 
 # 1. apply the seven framework patches to the pinned framework submodule
 for p in 0001 0002 0003 0005 0006; do
-  git -C segagenesisrecomp apply ../patches/${p}-*.patch
+  git -C segagenesisrecomp apply "$PWD/patches/${p}-"*.patch
 done
 for p in 0004 0007; do
-  git -C segagenesisrecomp/external/m68k-recomp-core apply ../../../patches/${p}-*.patch
+  git -C segagenesisrecomp/external/m68k-recomp-core apply "$PWD/patches/${p}-"*.patch
 done
 
 # 2. build the recompiler once
