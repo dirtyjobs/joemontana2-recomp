@@ -1,7 +1,7 @@
 # Joe Montana II Sports Talk Football — static recompilation
 
 <p align="center">
-  <img src="assets/boxart.png" alt="Joe Montana II Sports Talk Football" width="260">
+  <img src="assets/boxart.png" alt="Joe Montana II Sports Talk Football" width="300">
 </p>
 
 A native port of the 1991 Sega Genesis / Mega Drive game **Joe Montana II Sports Talk Football**
